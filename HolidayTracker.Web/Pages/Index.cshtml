@@ -1,0 +1,228 @@
+﻿@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Holiday Dashboard";
+}
+
+<div class="space-y-8">
+    <!-- Header -->
+    <div class="mb-8">
+        <h1 class="text-4xl font-bold text-gray-900 mb-2">Holiday Dashboard</h1>
+        <p class="text-gray-600">Explore public holidays across different countries</p>
+    </div>
+
+    @if (!string.IsNullOrEmpty(Model.Error))
+    {
+        <div class="bg-red-50 border border-red-200 text-red-800 px-4 py-4 rounded-lg">
+            <p class="font-semibold">⚠️ Error</p>
+            <p>@Model.Error</p>
+        </div>
+    }
+
+    <!-- Section 1: Last 3 Celebrated Holidays -->
+    <div id="last-holidays" class="bg-white rounded-lg shadow-md overflow-hidden">
+        <div class="bg-gradient-to-r from-blue-600 to-blue-700 px-6 py-4">
+            <h2 class="text-2xl font-bold text-white">📅 Last 3 Celebrated Holidays</h2>
+        </div>
+        
+        <div class="p-6">
+            <form method="get" action="#last-holidays" class="mb-6">
+                <div class="flex gap-4 items-end">
+                    <div class="flex-1">
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Select Country</label>
+                        <select name="selectedCountry" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                            <option value="">Choose a country...</option>
+                            @foreach (var country in Model.AvailableCountries)
+                            {
+                                <option value="@country.Code" selected="@(Model.SelectedCountry == country.Code)">@country.CommonName</option>
+                            }
+                        </select>
+                    </div>
+                    <button type="submit" class="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium">
+                        Load
+                    </button>
+                </div>
+            </form>
+
+            @if (Model.LastHolidays.Any())
+            {
+                <div class="space-y-3">
+                    @foreach (var holiday in Model.LastHolidays)
+                    {
+                        <div class="border-l-4 border-blue-500 bg-blue-50 px-4 py-3 rounded">
+                            <div class="flex justify-between items-start">
+                                <div>
+                                    <p class="font-semibold text-gray-900">@holiday.Name</p>
+                                    <p class="text-sm text-gray-600">@holiday.Date.ToString("dddd, MMMM d, yyyy")</p>
+                                </div>
+                                <span class="text-2xl">🎉</span>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+            else if (!string.IsNullOrEmpty(Model.SelectedCountry))
+            {
+                <p class="text-gray-500 text-center py-6">No holidays found for this country.</p>
+            }
+            else
+            {
+                <p class="text-gray-500 text-center py-6">Select a country to view their last 3 celebrated holidays.</p>
+            }
+        </div>
+    </div>
+
+    <!-- Section 2: Weekday Holiday Leaderboard -->
+    <div id="weekday-leaderboard" class="bg-white rounded-lg shadow-md overflow-hidden">
+        <div class="bg-gradient-to-r from-green-600 to-green-700 px-6 py-4">
+            <h2 class="text-2xl font-bold text-white">🏆 Weekday Holiday Leaderboard</h2>
+        </div>
+
+        <div class="p-6">
+            <div class="mb-4">
+                <label class="block text-sm font-medium text-gray-700 mb-2">Select Year</label>
+                <form method="get" action="#weekday-leaderboard" class="flex gap-2">
+                    <input type="hidden" name="selectedCountry" value="@Model.SelectedCountry" />
+                    <input type="hidden" name="selectedCountry1" value="@Model.SelectedCountry1" />
+                    <input type="hidden" name="selectedCountry2" value="@Model.SelectedCountry2" />
+                    <input type="hidden" name="selectedSharedYear" value="@Model.SelectedSharedYear" />
+                    <select name="selectedLeaderboardYear" class="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent">
+                        @foreach (var year in Model.AvailableYears)
+                        {
+                            <option value="@year" selected="@(Model.SelectedLeaderboardYear == year)">@year</option>
+                        }
+                    </select>
+                    <button type="submit" class="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition font-medium">
+                        Update
+                    </button>
+                </form>
+            </div>
+
+            @if (Model.WeekdayLeaderboard.Any())
+            {
+                <div class="overflow-x-auto">
+                    <table class="w-full">
+                        <thead class="bg-gray-100 border-b border-gray-300">
+                            <tr>
+                                <th class="px-4 py-3 text-left text-sm font-semibold text-gray-700">Rank</th>
+                                <th class="px-4 py-3 text-left text-sm font-semibold text-gray-700">Country</th>
+                                <th class="px-4 py-3 text-right text-sm font-semibold text-gray-700">Weekday Holidays</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @for (int i = 0; i < Model.WeekdayLeaderboard.Count; i++)
+                            {
+                                var holiday = Model.WeekdayLeaderboard[i];
+                                <tr class="border-b border-gray-200 hover:bg-gray-50 transition">
+                                    <td class="px-4 py-3">
+                                        <span class="inline-flex items-center justify-center h-8 w-8 rounded-full bg-gradient-to-r from-yellow-400 to-yellow-500 text-white font-bold text-sm">
+                                            @(i + 1)
+                                        </span>
+                                    </td>
+                                    <td class="px-4 py-3 font-medium text-gray-900">@HolidayTracker.Core.Constants.CountryNames.GetName(holiday.CountryCode)</td>
+                                    <td class="px-4 py-3 text-right text-gray-700 font-semibold">@holiday.Count</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else
+            {
+                <p class="text-gray-500 text-center py-6">No data available for this year.</p>
+            }
+        </div>
+    </div>
+
+    <!-- Section 3: Shared Holidays -->
+    <div id="shared-holidays" class="bg-white rounded-lg shadow-md overflow-hidden">
+        <div class="bg-gradient-to-r from-purple-600 to-purple-700 px-6 py-4">
+            <h2 class="text-2xl font-bold text-white">🤝 Cross-Border Shared Holidays</h2>
+        </div>
+
+        <div class="p-6">
+            <form method="get" action="#shared-holidays" class="mb-6">
+                <input type="hidden" name="selectedCountry" value="@Model.SelectedCountry" />
+                <input type="hidden" name="selectedLeaderboardYear" value="@Model.SelectedLeaderboardYear" />
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Country 1</label>
+                        <select name="selectedCountry1" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent">
+                            <option value="">Select country...</option>
+                            @foreach (var country in Model.AvailableCountries)
+                            {
+                                <option value="@country.Code" selected="@(Model.SelectedCountry1 == country.Code)">@country.CommonName</option>
+                            }
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Country 2</label>
+                        <select name="selectedCountry2" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent">
+                            <option value="">Select country...</option>
+                            @foreach (var country in Model.AvailableCountries)
+                            {
+                                <option value="@country.Code" selected="@(Model.SelectedCountry2 == country.Code)">@country.CommonName</option>
+                            }
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Year</label>
+                        <select name="selectedSharedYear" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent">
+                            @foreach (var year in Model.AvailableYears)
+                            {
+                                <option value="@year" selected="@(Model.SelectedSharedYear == year)">@year</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="flex items-end">
+                        <button type="submit" class="w-full px-6 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition font-medium">
+                            Compare
+                        </button>
+                    </div>
+                </div>
+            </form>
+
+            @if (Model.SharedHolidays.Any())
+            {
+                <div class="space-y-3">
+                    @foreach (var holiday in Model.SharedHolidays)
+                    {
+                        <div class="border-l-4 border-purple-500 bg-purple-50 px-4 py-3 rounded flex justify-between items-start">
+                            <div class="flex-1">
+                                <p class="font-semibold text-gray-900">@holiday.Date.ToString("MMMM d, yyyy")</p>
+                                <div class="grid grid-cols-2 gap-4 mt-2">
+                                    <div class="text-sm">
+                                        <span class="font-medium text-gray-700">@Model.SelectedCountry1:</span>
+                                        <p class="text-gray-600">@holiday.FirstLocalNameCountry</p>
+                                    </div>
+                                    <div class="text-sm">
+                                        <span class="font-medium text-gray-700">@Model.SelectedCountry2:</span>
+                                        <p class="text-gray-600">@holiday.SecondLocalNameCountry</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <span class="text-2xl ml-4">✨</span>
+                        </div>
+                    }
+                </div>
+            }
+            else if (!string.IsNullOrEmpty(Model.SelectedCountry1) && !string.IsNullOrEmpty(Model.SelectedCountry2))
+            {
+                <p class="text-gray-500 text-center py-6">No shared holidays found between these countries for the selected year.</p>
+            }
+            else
+            {
+                <p class="text-gray-500 text-center py-6">Select two countries to find shared holidays.</p>
+            }
+        </div>
+    </div>
+
+    <!-- API Documentation -->
+    <div class="bg-blue-50 border border-blue-200 rounded-lg p-6">
+        <h3 class="text-lg font-semibold text-blue-900 mb-3">📚 API Documentation</h3>
+        <p class="text-blue-800 mb-4">This dashboard uses Nager.Date as the upstream provider. View the official API docs:</p>
+        <a href="https://date.nager.at/swagger/index.html" target="_blank" rel="noopener noreferrer" class="inline-block px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium">
+            Nager.Date API Docs
+        </a>
+    </div>
+</div>

@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="HolidayTracker.Core/HolidayTracker.Core.csproj" />
+  <Project Path="HolidayTracker.Infrastructure/HolidayTracker.Infrastructure.csproj" />
+  <Project Path="HolidayTracker.Tests/HolidayTracker.Tests.csproj" />
+  <Project Path="HolidayTracker.Web/HolidayTracker.Web.csproj" />
+</Solution>

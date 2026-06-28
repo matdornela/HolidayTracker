@@ -1,0 +1,41 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] - Holiday Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body class="bg-gray-50">
+    <header class="bg-white shadow">
+        <nav class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between h-16">
+                <div class="flex items-center">
+                    <a asp-area="" asp-page="/Index" class="text-2xl font-bold text-blue-600">
+                        🗓️ Holiday Tracker
+                    </a>
+                </div>
+                <div class="flex items-center space-x-4">
+                    <a asp-area="" asp-page="/Index" class="text-gray-600 hover:text-gray-900">Home</a>
+                    <a href="/swagger" class="text-gray-600 hover:text-gray-900">Swagger UI</a>
+                    <a href="/hangfire" class="text-gray-600 hover:text-gray-900">Hangfire Dashboard</a>
+                </div>
+            </div>
+        </nav>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        @RenderBody()
+    </main>
+
+    <footer class="bg-white border-t border-gray-200 mt-12">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+            <p class="text-gray-600 text-sm">&copy; 2026 - Holiday Tracker</p>
+        </div>
+    </footer>
+
+    <script src="~/js/site.js" asp-append-version="true"></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>
