@@ -7,14 +7,18 @@ using Xunit;
 
 namespace HolidayTracker.Tests;
 
+[Trait("Category", TestCategories.Unit)]
 public class ExceptionHandlingMiddlewareTests
 {
     [Theory]
-    [InlineData(typeof(ArgumentException), 400)]
-    [InlineData(typeof(KeyNotFoundException), 404)]
-    [InlineData(typeof(HttpRequestException), 503)]
-    [InlineData(typeof(InvalidOperationException), 500)]
-    public async Task InvokeAsync_MapsExceptionToExpectedStatusCode(Type exceptionType, int expectedStatusCode)
+    [InlineData(typeof(ArgumentException), 400, "Invalid input")]
+    [InlineData(typeof(KeyNotFoundException), 404, "Resource not found")]
+    [InlineData(typeof(HttpRequestException), 503, "Service temporarily unavailable. Please try again later.")]
+    [InlineData(typeof(InvalidOperationException), 500, "An unexpected error occurred")]
+    public async Task InvokeAsync_MapsExceptionToExpectedStatusCodeAndMessage(
+        Type exceptionType,
+        int expectedStatusCode,
+        string expectedMessage)
     {
         var middleware = new ExceptionHandlingMiddleware(
             _ => throw CreateException(exceptionType),
@@ -32,7 +36,8 @@ public class ExceptionHandlingMiddlewareTests
         var body = await reader.ReadToEndAsync();
 
         using var doc = JsonDocument.Parse(body);
-        Assert.True(doc.RootElement.TryGetProperty("message", out _));
+        Assert.True(doc.RootElement.TryGetProperty("message", out var message));
+        Assert.Equal(expectedMessage, message.GetString());
         Assert.True(doc.RootElement.TryGetProperty("statusCode", out var statusCode));
         Assert.Equal(expectedStatusCode, statusCode.GetInt32());
         Assert.True(doc.RootElement.TryGetProperty("timestamp", out _));

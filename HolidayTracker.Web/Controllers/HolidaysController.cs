@@ -55,12 +55,12 @@ public class HolidaysController : ControllerBase
     }
 
     /// <summary>
-    /// Get the count of weekday (non-weekend) holidays for specified countries in a given year.
+    /// Get the count of public weekday (non-weekend) holidays for specified countries in a given year.
     /// Results are sorted in descending order by count.
     /// </summary>
     /// <param name="year">The year to query</param>
     /// <param name="countryCodes">Comma-separated list of country codes (e.g., 'US,GB,DE')</param>
-    /// <returns>List of country codes with their weekday holiday counts, sorted descending</returns>
+    /// <returns>List of country codes with their public weekday holiday counts, sorted descending</returns>
     [HttpGet("weekday-count/{year}")]
     public async Task<IActionResult> GetWeekdayHolidayCount(int year, [FromQuery] string countryCodes, CancellationToken cancellationToken)
     {

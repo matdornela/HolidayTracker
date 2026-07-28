@@ -22,6 +22,10 @@ namespace HolidayTracker.Infrastructure.Migrations
                 oldType: "nvarchar(3)",
                 oldMaxLength: 3);
 
+            migrationBuilder.DropPrimaryKey(
+                name: "PK_HolidayIngestionCheckpoints",
+                table: "HolidayIngestionCheckpoints");
+
             migrationBuilder.AlterColumn<string>(
                 name: "CountryCode",
                 table: "HolidayIngestionCheckpoints",
@@ -31,6 +35,12 @@ namespace HolidayTracker.Infrastructure.Migrations
                 oldClrType: typeof(string),
                 oldType: "nvarchar(3)",
                 oldMaxLength: 3);
+
+            migrationBuilder.AddPrimaryKey(
+                name: "PK_HolidayIngestionCheckpoints",
+                table: "HolidayIngestionCheckpoints",
+                column: "CountryCode")
+                .Annotation("SqlServer:Clustered", false);
         }
 
         protected override void Down(MigrationBuilder migrationBuilder)
@@ -45,6 +55,10 @@ namespace HolidayTracker.Infrastructure.Migrations
                 oldType: "nvarchar(2)",
                 oldMaxLength: 2);
 
+            migrationBuilder.DropPrimaryKey(
+                name: "PK_HolidayIngestionCheckpoints",
+                table: "HolidayIngestionCheckpoints");
+
             migrationBuilder.AlterColumn<string>(
                 name: "CountryCode",
                 table: "HolidayIngestionCheckpoints",
@@ -54,6 +68,12 @@ namespace HolidayTracker.Infrastructure.Migrations
                 oldClrType: typeof(string),
                 oldType: "nvarchar(2)",
                 oldMaxLength: 2);
+
+            migrationBuilder.AddPrimaryKey(
+                name: "PK_HolidayIngestionCheckpoints",
+                table: "HolidayIngestionCheckpoints",
+                column: "CountryCode")
+                .Annotation("SqlServer:Clustered", false);
         }
     }
 }

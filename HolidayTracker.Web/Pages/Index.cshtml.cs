@@ -2,12 +2,15 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Configuration;
 using HolidayTracker.Core.Constants;
+using System.Text.Json.Serialization;
 
 namespace HolidayTracker.Web.Pages;
 
 public class IndexModel : PageModel
 {
     private const int MinimumSupportedYear = 1980;
+    private const string ServiceUnavailableMessage = "Service temporarily unavailable. Please try again later.";
+    private const string GenericLoadErrorMessage = "Failed to load holiday data. Please try again.";
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<IndexModel> _logger;
     private readonly IConfiguration _configuration;
@@ -97,7 +100,7 @@ public class IndexModel : PageModel
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error loading holiday data");
-            Error = "Failed to load holiday data. Please try again.";
+            Error = GenericLoadErrorMessage;
         }
     }
 
@@ -117,11 +120,23 @@ public class IndexModel : PageModel
             else
             {
                 _logger.LogWarning("Failed to fetch last holidays: {StatusCode}", response.StatusCode);
+                await SetErrorFromApiResponseAsync(response);
             }
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogWarning(ex, "Holiday API is unavailable while loading last holidays for {CountryCode}", countryCode);
+            SetErrorIfEmpty(ServiceUnavailableMessage);
+        }
+        catch (TaskCanceledException ex)
+        {
+            _logger.LogWarning(ex, "Holiday API request timed out while loading last holidays for {CountryCode}", countryCode);
+            SetErrorIfEmpty(ServiceUnavailableMessage);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error loading last holidays for {CountryCode}", countryCode);
+            SetErrorIfEmpty(GenericLoadErrorMessage);
         }
     }
 
@@ -149,11 +164,23 @@ public class IndexModel : PageModel
             else
             {
                 _logger.LogWarning("Failed to fetch weekday leaderboard: {StatusCode}", response.StatusCode);
+                await SetErrorFromApiResponseAsync(response);
             }
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogWarning(ex, "Holiday API is unavailable while loading weekday leaderboard for year {Year}", SelectedLeaderboardYear);
+            SetErrorIfEmpty(ServiceUnavailableMessage);
+        }
+        catch (TaskCanceledException ex)
+        {
+            _logger.LogWarning(ex, "Holiday API request timed out while loading weekday leaderboard for year {Year}", SelectedLeaderboardYear);
+            SetErrorIfEmpty(ServiceUnavailableMessage);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error loading weekday leaderboard for year {Year}", SelectedLeaderboardYear);
+            SetErrorIfEmpty(GenericLoadErrorMessage);
         }
     }
 
@@ -173,11 +200,69 @@ public class IndexModel : PageModel
             else
             {
                 _logger.LogWarning("Failed to fetch shared holidays: {StatusCode}", response.StatusCode);
+                await SetErrorFromApiResponseAsync(response);
             }
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogWarning(ex, "Holiday API is unavailable while loading shared holidays for {Country1} and {Country2}", country1, country2);
+            SetErrorIfEmpty(ServiceUnavailableMessage);
+        }
+        catch (TaskCanceledException ex)
+        {
+            _logger.LogWarning(ex, "Holiday API request timed out while loading shared holidays for {Country1} and {Country2}", country1, country2);
+            SetErrorIfEmpty(ServiceUnavailableMessage);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error loading shared holidays for {Country1} and {Country2}", country1, country2);
+            SetErrorIfEmpty(GenericLoadErrorMessage);
+        }
+    }
+
+    private async Task SetErrorFromApiResponseAsync(HttpResponseMessage response)
+    {
+        if (response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable)
+        {
+            var message = await TryReadApiErrorMessageAsync(response) ?? ServiceUnavailableMessage;
+            SetErrorIfEmpty(message);
+            return;
+        }
+
+        SetErrorIfEmpty(GenericLoadErrorMessage);
+    }
+
+    private static async Task<string?> TryReadApiErrorMessageAsync(HttpResponseMessage response)
+    {
+        try
+        {
+            var content = await response.Content.ReadAsStringAsync();
+            if (string.IsNullOrWhiteSpace(content))
+            {
+                return null;
+            }
+
+            using var json = System.Text.Json.JsonDocument.Parse(content);
+            if (json.RootElement.TryGetProperty("message", out var messageProperty)
+                && messageProperty.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                var value = messageProperty.GetString();
+                return string.IsNullOrWhiteSpace(value) ? null : value;
+            }
+
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void SetErrorIfEmpty(string message)
+    {
+        if (string.IsNullOrWhiteSpace(Error))
+        {
+            Error = message;
         }
     }
 
@@ -191,19 +276,21 @@ public class IndexModel : PageModel
 
 public class LastCelebratedHolidayDto
 {
-    public DateTime Date { get; set; }
+    public DateOnly Date { get; set; }
     public string Name { get; set; } = string.Empty;
 }
 
 public class WeekdayHolidayCountDto
 {
     public string CountryCode { get; set; } = string.Empty;
+
+    [JsonPropertyName("numberOfNonWeekendPublicHolidays")]
     public int Count { get; set; }
 }
 
 public class SharedHolidayDto
 {
-    public DateTime Date { get; set; }
+    public DateOnly Date { get; set; }
     public string FirstLocalNameCountry { get; set; } = string.Empty;
     public string SecondLocalNameCountry { get; set; } = string.Empty;
 }

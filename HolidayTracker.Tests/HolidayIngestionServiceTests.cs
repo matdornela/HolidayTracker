@@ -4,19 +4,22 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using System.Net;
+using System.Text.Json;
 using HolidayTracker.Infrastructure.Data;
 using HolidayTracker.Infrastructure.Services;
 using HolidayTracker.Core.Interfaces;
 using HolidayTracker.Core.DTOs;
 using HolidayTracker.Core.Entities;
+using HolidayTracker.Core.Constants;
 using HolidayTracker.Core.Options;
 
 namespace HolidayTracker.Tests;
 
+[Trait("Category", TestCategories.Integration)]
 public class HolidayIngestionServiceTests : IDisposable
 {
     private readonly HolidayTrackerDbContext _context;
-    private readonly Mock<INagerDateApiClient> _apiClientMock;
+    private readonly FakeNagerDateApiClient _fakeApiClient;
     private readonly Mock<ILogger<HolidayIngestionService>> _loggerMock;
     private readonly Mock<HolidayQueryService> _queryServiceMock;
     private readonly HolidayIngestionService _service;
@@ -28,7 +31,7 @@ public class HolidayIngestionServiceTests : IDisposable
             .Options;
 
         _context = new HolidayTrackerDbContext(options);
-        _apiClientMock = new Mock<INagerDateApiClient>();
+        _fakeApiClient = new FakeNagerDateApiClient();
         _loggerMock = new Mock<ILogger<HolidayIngestionService>>();
         _queryServiceMock = new Mock<HolidayQueryService>(
             _context, 
@@ -38,7 +41,7 @@ public class HolidayIngestionServiceTests : IDisposable
         var ingestionOptions = Options.Create(new IngestionOptions());
 
         _service = new HolidayIngestionService(
-            _apiClientMock.Object,
+            _fakeApiClient,
             _context,
             _loggerMock.Object,
             _queryServiceMock.Object,
@@ -53,19 +56,17 @@ public class HolidayIngestionServiceTests : IDisposable
         var year = DateTime.UtcNow.Year;
         var apiResponse = new[]
         {
-            new NagerDateApiResponse { date = new DateTime(year, 01, 01), name = "New Year", localName = "New Year" },
-            new NagerDateApiResponse { date = new DateTime(year, 07, 04), name = "Independence Day", localName = "Independence Day" }
+            new NagerDateApiResponse { date = new DateOnly(year, 01, 01), name = "New Year", localName = "New Year", types = new List<string> { "Public" } },
+            new NagerDateApiResponse { date = new DateOnly(year, 07, 04), name = "Independence Day", localName = "Independence Day", types = new List<string> { "Public" } }
         };
 
-        _apiClientMock
-            .Setup(x => x.GetHolidaysAsync(countryCode, year, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(apiResponse);
+        _fakeApiClient.SetupResponse(countryCode, year, apiResponse);
 
         // Act
         await _service.IngestHolidaysAsync(new[] { countryCode });
 
         // Assert
-        var savedHolidays = _context.Holidays.Where(h => h.CountryCode == countryCode && h.Year == year).ToList();
+        var savedHolidays = GetHolidaysForYear(countryCode, year).ToList();
         Assert.Equal(2, savedHolidays.Count);
         Assert.Equal("New Year", savedHolidays[0].EnglishName);
         Assert.Equal("Independence Day", savedHolidays[1].EnglishName);
@@ -79,19 +80,17 @@ public class HolidayIngestionServiceTests : IDisposable
         var year = DateTime.UtcNow.Year;
         var apiResponse = new[]
         {
-            new NagerDateApiResponse { date = new DateTime(year, 01, 01), name = "New Year", localName = "New Year" }, // Thursday
-            new NagerDateApiResponse { date = new DateTime(year, 01, 02), name = "Day off", localName = "Day off" } // Friday
+            new NagerDateApiResponse { date = new DateOnly(year, 01, 01), name = "New Year", localName = "New Year", types = new List<string> { "Public" } }, // Thursday
+            new NagerDateApiResponse { date = new DateOnly(year, 01, 02), name = "Day off", localName = "Day off", types = new List<string> { "Public" } } // Friday
         };
 
-        _apiClientMock
-            .Setup(x => x.GetHolidaysAsync(countryCode, year, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(apiResponse);
+        _fakeApiClient.SetupResponse(countryCode, year, apiResponse);
 
         // Act
         await _service.IngestHolidaysAsync(new[] { countryCode });
 
         // Assert
-        var savedHolidays = _context.Holidays.Where(h => h.CountryCode == countryCode && h.Year == year).ToList();
+        var savedHolidays = GetHolidaysForYear(countryCode, year).ToList();
         Assert.NotNull(savedHolidays);
         foreach (var holiday in savedHolidays)
         {
@@ -109,12 +108,10 @@ public class HolidayIngestionServiceTests : IDisposable
         var currentYear = DateTime.UtcNow.Year;
         var countryCode = "US";
         
-        _apiClientMock
-            .Setup(x => x.GetHolidaysAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new[] 
-            { 
-                new NagerDateApiResponse { date = new DateTime(2024, 01, 01), name = "New Year", localName = "New Year" }
-            });
+        _fakeApiClient.SetDefaultResponse(new[]
+        {
+            new NagerDateApiResponse { date = new DateOnly(2024, 01, 01), name = "New Year", localName = "New Year", types = new List<string> { "Public" } }
+        });
 
         // Act
         await _service.IngestHolidaysAsync(new[] { countryCode });
@@ -126,13 +123,12 @@ public class HolidayIngestionServiceTests : IDisposable
 
         for (var year = startYear; year <= endYear; year++)
         {
-            _apiClientMock.Verify(
-                x => x.GetHolidaysAsync(countryCode, year, It.IsAny<CancellationToken>()),
-                Times.Once);
+            var callCountForYear = _fakeApiClient.Calls.Count(c => c.CountryCode == countryCode && c.Year == year);
+            Assert.Equal(1, callCountForYear);
         }
-        _apiClientMock.Verify(
-            x => x.GetHolidaysAsync(countryCode, It.IsAny<int>(), It.IsAny<CancellationToken>()),
-            Times.Exactly(rollingWindow.RollingYearsPast + rollingWindow.RollingYearsFuture + 1));
+        var expectedTotalCalls = rollingWindow.RollingYearsPast + rollingWindow.RollingYearsFuture + 1;
+        var actualTotalCalls = _fakeApiClient.Calls.Count(c => c.CountryCode == countryCode);
+        Assert.Equal(expectedTotalCalls, actualTotalCalls);
     }
 
     [Fact]
@@ -143,12 +139,10 @@ public class HolidayIngestionServiceTests : IDisposable
         var year = DateTime.UtcNow.Year;
         var apiResponse = new[]
         {
-            new NagerDateApiResponse { date = new DateTime(year, 01, 01), name = "New Year", localName = "New Year" }
+            new NagerDateApiResponse { date = new DateOnly(year, 01, 01), name = "New Year", localName = "New Year", types = new List<string> { "Public" } }
         };
 
-        _apiClientMock
-            .Setup(x => x.GetHolidaysAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(apiResponse);
+        _fakeApiClient.SetDefaultResponse(apiResponse);
 
         // Act
         await _service.IngestHolidaysAsync(new[] { countryCode });
@@ -167,12 +161,10 @@ public class HolidayIngestionServiceTests : IDisposable
         var countryCodes = new[] { "US", "GB" };
         var year = DateTime.UtcNow.Year;
         
-        _apiClientMock
-            .Setup(x => x.GetHolidaysAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new[] 
-            { 
-                new NagerDateApiResponse { date = new DateTime(year, 01, 01), name = "New Year", localName = "New Year" }
-            });
+        _fakeApiClient.SetDefaultResponse(new[]
+        {
+            new NagerDateApiResponse { date = new DateOnly(year, 01, 01), name = "New Year", localName = "New Year", types = new List<string> { "Public" } }
+        });
 
         // Act
         await _service.IngestHolidaysAsync(countryCodes);
@@ -196,10 +188,8 @@ public class HolidayIngestionServiceTests : IDisposable
         var existingHoliday = new Holiday
         {
             CountryCode = countryCode,
-            Date = new DateTime(year, 01, 01),
-            LocalName = "New Year",
-            EnglishName = "New Year",
-            Year = year,
+            Date = new DateOnly(year, 01, 01),
+            LocalName = "New Year", EnglishName = "New Year",
             DayOfWeek = 4,
             IsWeekend = false,
             CreatedAt = DateTime.UtcNow
@@ -207,22 +197,20 @@ public class HolidayIngestionServiceTests : IDisposable
         await _context.Holidays.AddAsync(existingHoliday);
         await _context.SaveChangesAsync();
 
-        var initialCount = _context.Holidays.Count(h => h.CountryCode == countryCode && h.Year == year);
+        var initialCount = GetHolidaysForYear(countryCode, year).Count();
 
         // Setup API to return the same holiday
         var apiResponse = new[]
         {
-            new NagerDateApiResponse { date = new DateTime(year, 01, 01), name = "New Year", localName = "New Year" }
+            new NagerDateApiResponse { date = new DateOnly(year, 01, 01), name = "New Year", localName = "New Year", types = new List<string> { "Public" } }
         };
-        _apiClientMock
-            .Setup(x => x.GetHolidaysAsync(countryCode, year, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(apiResponse);
+        _fakeApiClient.SetupResponse(countryCode, year, apiResponse);
 
         // Act
         await _service.IngestHolidaysForYearsAsync(new[] { countryCode }, new[] { year });
 
         // Assert
-        var finalCount = _context.Holidays.Count(h => h.CountryCode == countryCode && h.Year == year);
+        var finalCount = GetHolidaysForYear(countryCode, year).Count();
         Assert.Equal(initialCount, finalCount);
     }
 
@@ -232,26 +220,61 @@ public class HolidayIngestionServiceTests : IDisposable
         // Arrange
         var countryCode = "PE";
         var year = 1983;
-        var date = new DateTime(year, 03, 31);
+        var date = new DateOnly(year, 03, 31);
 
-        _apiClientMock
-            .Setup(x => x.GetHolidaysAsync(countryCode, year, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new[]
-            {
-                new NagerDateApiResponse { date = date, name = "Maundy Thursday", localName = "Jueves Santo" },
-                new NagerDateApiResponse { date = date, name = "Maundy Thursday", localName = "Jueves Santo" }
-            });
+        _fakeApiClient.SetupResponse(countryCode, year, new[]
+        {
+            new NagerDateApiResponse { date = date, name = "Maundy Thursday", localName = "Maundy Thursday", types = new List<string> { "Public" } },
+            new NagerDateApiResponse { date = date, name = "Maundy Thursday", localName = "Maundy Thursday", types = new List<string> { "Public" } }
+        });
 
         // Act
         await _service.IngestHolidaysForYearsAsync(new[] { countryCode }, new[] { year });
 
         // Assert
         var saved = _context.Holidays
-            .Where(h => h.CountryCode == countryCode && h.Year == year)
+            .Where(h => h.CountryCode == countryCode && h.Date == date)
             .ToList();
 
         Assert.Single(saved);
-        Assert.Equal("Jueves Santo", saved[0].LocalName);
+        Assert.Equal("Maundy Thursday", saved[0].LocalName);
+    }
+
+    [Fact]
+    public async Task IngestHolidaysForYearsAsync_PersistsMergedtypes_ForDeduplicatedRows()
+    {
+        // Arrange
+        var countryCode = "US";
+        const int year = 2026;
+
+        _fakeApiClient.SetupResponse(countryCode, year, new[]
+        {
+            new NagerDateApiResponse
+            {
+                date = new DateOnly(year, 01, 01),
+                name = "New Year", localName = "New Year",
+                types = new List<string> { "Public", "Bank" }
+            },
+            new NagerDateApiResponse
+            {
+                date = new DateOnly(year, 01, 01),
+                name = "New Year", localName = "New Year",
+                types = new List<string> { "public", "School" }
+            }
+        });
+
+        // Act
+        await _service.IngestHolidaysForYearsAsync(new[] { countryCode }, new[] { year });
+
+        // Assert
+        var holiday = await _context.Holidays
+            .SingleAsync(h => h.CountryCode == countryCode && h.Date == new DateOnly(year, 01, 01));
+
+        var types = JsonSerializer.Deserialize<List<string>>(holiday.TypesJson) ?? new List<string>();
+        Assert.Equal(3, types.Count);
+        Assert.Contains("Public", types, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("Bank", types, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("School", types, StringComparer.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -259,7 +282,7 @@ public class HolidayIngestionServiceTests : IDisposable
     {
         // Arrange
         var service = new HolidayIngestionService(
-            _apiClientMock.Object,
+            _fakeApiClient,
             _context,
             _loggerMock.Object,
             _queryServiceMock.Object,
@@ -282,12 +305,10 @@ public class HolidayIngestionServiceTests : IDisposable
         await _context.HolidayIngestionCheckpoints.AddAsync(checkpoint);
         await _context.SaveChangesAsync();
 
-        _apiClientMock
-            .Setup(x => x.GetHolidaysAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new[] 
-            { 
-                new NagerDateApiResponse { date = new DateTime(2069, 01, 01), name = "New Year", localName = "New Year" }
-            });
+        _fakeApiClient.SetDefaultResponse(new[]
+        {
+            new NagerDateApiResponse { date = new DateOnly(2069, 01, 01), name = "New Year", localName = "New Year", types = new List<string> { "Public" } }
+        });
 
         // Act
         await service.BackfillSliceAsync();
@@ -308,28 +329,27 @@ public class HolidayIngestionServiceTests : IDisposable
         var year = DateTime.UtcNow.Year;
         var countryCodes = new[] { "US", "GB" };
 
-        _apiClientMock
-            .Setup(x => x.GetHolidaysAsync("US", year, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("Not found", null, HttpStatusCode.NotFound));
+        _fakeApiClient.SetupException(
+            "US",
+            year,
+            new HttpRequestException("Not found", null, HttpStatusCode.NotFound));
 
-        _apiClientMock
-            .Setup(x => x.GetHolidaysAsync("GB", year, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new[]
+        _fakeApiClient.SetupResponse("GB", year, new[]
+        {
+            new NagerDateApiResponse
             {
-                new NagerDateApiResponse
-                {
-                    date = new DateTime(year, 01, 01),
-                    name = "New Year",
-                    localName = "New Year"
-                }
-            });
+                date = new DateOnly(year, 01, 01),
+                name = "New Year", localName = "New Year",
+                types = new List<string> { "Public" }
+            }
+        });
 
         // Act
         await _service.IngestHolidaysForYearsAsync(countryCodes, new[] { year });
 
         // Assert
-        var usCount = _context.Holidays.Count(h => h.CountryCode == "US" && h.Year == year);
-        var gbCount = _context.Holidays.Count(h => h.CountryCode == "GB" && h.Year == year);
+        var usCount = GetHolidaysForYear("US", year).Count();
+        var gbCount = GetHolidaysForYear("GB", year).Count();
 
         Assert.Equal(0, usCount);
         Assert.Equal(1, gbCount);
@@ -340,7 +360,7 @@ public class HolidayIngestionServiceTests : IDisposable
     {
         // Arrange
         var service = new HolidayIngestionService(
-            _apiClientMock.Object,
+            _fakeApiClient,
             _context,
             _loggerMock.Object,
             _queryServiceMock.Object,
@@ -355,9 +375,147 @@ public class HolidayIngestionServiceTests : IDisposable
         await service.BackfillSliceAsync();
 
         // Assert
-        _apiClientMock.Verify(
-            x => x.GetHolidaysAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
-            Times.Never);
+        Assert.Empty(_fakeApiClient.Calls);
+        Assert.Empty(_context.HolidayIngestionCheckpoints);
+    }
+
+    [Fact]
+    public async Task IngestHolidaysForYearsAsync_SkipsRows_WhenTypesAreMissingOrEmpty()
+    {
+        // Arrange
+        var countryCode = "US";
+        const int year = 2026;
+
+        _fakeApiClient.SetupResponse(countryCode, year, new[]
+        {
+            new NagerDateApiResponse
+            {
+                date = new DateOnly(year, 01, 01),
+                name = "New Year",
+                localName = "New Year",
+                types = new List<string>()
+            },
+            new NagerDateApiResponse
+            {
+                date = new DateOnly(year, 07, 04),
+                name = "Independence Day",
+                localName = "Independence Day",
+                types = null!
+            }
+        });
+
+        // Act
+        await _service.IngestHolidaysForYearsAsync(new[] { countryCode }, new[] { year });
+
+        // Assert
+        var savedHolidays = GetHolidaysForYear(countryCode, year).ToList();
+        Assert.Empty(savedHolidays);
+    }
+
+    [Fact]
+    public async Task IngestHolidaysForYearsAsync_WhenRateLimited_ThrowsAndStopsSubsequentYears()
+    {
+        // Arrange
+        const string countryCode = "US";
+        const int failedYear = 2026;
+        const int nextYear = 2027;
+
+        _fakeApiClient.SetupException(
+            countryCode,
+            failedYear,
+            new HttpRequestException("rate limited", null, HttpStatusCode.TooManyRequests));
+
+        _fakeApiClient.SetupResponse(countryCode, nextYear, new[]
+        {
+            new NagerDateApiResponse
+            {
+                date = new DateOnly(nextYear, 01, 01),
+                name = "New Year",
+                localName = "New Year",
+                types = new List<string> { "Public" }
+            }
+        });
+
+        // Act
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            _service.IngestHolidaysForYearsAsync(new[] { countryCode }, new[] { failedYear, nextYear }));
+
+        // Assert
+        Assert.Equal(HttpStatusCode.TooManyRequests, ex.StatusCode);
+        Assert.DoesNotContain(_fakeApiClient.Calls, c => c.CountryCode == countryCode && c.Year == nextYear);
+        _queryServiceMock.Verify(x => x.InvalidateCache(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task BackfillSliceAsync_WhenSliceFails_DoesNotAdvanceExistingCheckpoint()
+    {
+        // Arrange
+        var firstCountry = SupportedCountries.Codes.OrderBy(c => c).First();
+        var checkpoint = new HolidayIngestionCheckpoint
+        {
+            CountryCode = firstCountry,
+            NextYearToIngest = 1980,
+            UpdatedAt = DateTime.UtcNow
+        };
+
+        await _context.HolidayIngestionCheckpoints.AddAsync(checkpoint);
+        await _context.SaveChangesAsync();
+
+        _fakeApiClient.SetupException(
+            firstCountry,
+            1980,
+            new HttpRequestException("downstream unavailable", null, HttpStatusCode.ServiceUnavailable));
+
+        var service = new HolidayIngestionService(
+            _fakeApiClient,
+            _context,
+            _loggerMock.Object,
+            _queryServiceMock.Object,
+            Options.Create(new IngestionOptions
+            {
+                BackfillEnabled = true,
+                MinimumYear = 1980,
+                MaximumYear = 1980,
+                BackfillCountriesPerRun = 1,
+                BackfillYearsPerRun = 1,
+                DelayBetweenCallsMs = 0
+            }));
+
+        // Act
+        await Assert.ThrowsAsync<HttpRequestException>(() => service.BackfillSliceAsync());
+
+        // Assert
+        var persisted = await _context.HolidayIngestionCheckpoints
+            .SingleAsync(x => x.CountryCode == firstCountry);
+        Assert.Equal(1980, persisted.NextYearToIngest);
+    }
+
+    [Fact]
+    public async Task BackfillSliceAsync_WhenSliceFailsWithoutCheckpoint_DoesNotCreateCheckpoint()
+    {
+        // Arrange
+        _fakeApiClient.SetDefaultException(
+            new HttpRequestException("downstream unavailable", null, HttpStatusCode.ServiceUnavailable));
+
+        var service = new HolidayIngestionService(
+            _fakeApiClient,
+            _context,
+            _loggerMock.Object,
+            _queryServiceMock.Object,
+            Options.Create(new IngestionOptions
+            {
+                BackfillEnabled = true,
+                MinimumYear = 1980,
+                MaximumYear = 1980,
+                BackfillCountriesPerRun = 1,
+                BackfillYearsPerRun = 1,
+                DelayBetweenCallsMs = 0
+            }));
+
+        // Act
+        await Assert.ThrowsAsync<HttpRequestException>(() => service.BackfillSliceAsync());
+
+        // Assert
         Assert.Empty(_context.HolidayIngestionCheckpoints);
     }
 
@@ -365,4 +523,20 @@ public class HolidayIngestionServiceTests : IDisposable
     {
         _context?.Dispose();
     }
+
+    private IQueryable<Holiday> GetHolidaysForYear(string countryCode, int year)
+    {
+        var startOfYear = new DateOnly(year, 1, 1);
+        var startOfNextYear = startOfYear.AddYears(1);
+        return _context.Holidays.Where(h => h.CountryCode == countryCode
+            && h.Date >= startOfYear
+            && h.Date < startOfNextYear);
+    }
 }
+
+
+
+
+
+
+

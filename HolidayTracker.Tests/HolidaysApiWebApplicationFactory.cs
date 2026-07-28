@@ -1,4 +1,5 @@
 using HolidayTracker.Core.Entities;
+using HolidayTracker.Core.Interfaces;
 using HolidayTracker.Infrastructure.Data;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +13,7 @@ namespace HolidayTracker.Tests;
 public class HolidaysApiWebApplicationFactory : WebApplicationFactory<Program>
 {
     private static readonly InMemoryDatabaseRoot DatabaseRoot = new();
+    public FakeNagerDateApiClient FakeApiClient { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -21,9 +23,12 @@ public class HolidaysApiWebApplicationFactory : WebApplicationFactory<Program>
         {
             services.RemoveAll<DbContextOptions<HolidayTrackerDbContext>>();
             services.RemoveAll<HolidayTrackerDbContext>();
+            services.RemoveAll<INagerDateApiClient>();
 
             services.AddDbContext<HolidayTrackerDbContext>(options =>
                 options.UseInMemoryDatabase("holidays-api-tests", DatabaseRoot));
+            services.AddSingleton(FakeApiClient);
+            services.AddSingleton<INagerDateApiClient>(sp => sp.GetRequiredService<FakeNagerDateApiClient>());
 
             using var scope = services.BuildServiceProvider().CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<HolidayTrackerDbContext>();
@@ -35,111 +40,122 @@ public class HolidaysApiWebApplicationFactory : WebApplicationFactory<Program>
                 new Holiday
                 {
                     CountryCode = "US",
-                    Date = new DateTime(2026, 01, 01),
-                    LocalName = "Zeta New Year",
-                    EnglishName = "New Year",
+                    Date = new DateOnly(2026, 01, 01),
+                    LocalName = "Zeta New Year", EnglishName = "Zeta New Year",
+                    TypesJson = "[\"Public\"]",
                     DayOfWeek = (int)new DateTime(2026, 01, 01).DayOfWeek,
                     IsWeekend = false,
-                    Year = 2026,
+                    IsPublicHoliday = true,
                     CreatedAt = DateTime.UtcNow
                 },
                 new Holiday
                 {
                     CountryCode = "US",
-                    Date = new DateTime(2026, 01, 01),
-                    LocalName = "Alpha New Year",
-                    EnglishName = "New Year",
+                    Date = new DateOnly(2026, 01, 01),
+                    LocalName = "Alpha New Year", EnglishName = "Alpha New Year",
+                    TypesJson = "[\"Public\"]",
                     DayOfWeek = (int)new DateTime(2026, 01, 01).DayOfWeek,
                     IsWeekend = false,
-                    Year = 2026,
+                    IsPublicHoliday = true,
                     CreatedAt = DateTime.UtcNow
                 },
                 new Holiday
                 {
                     CountryCode = "US",
-                    Date = new DateTime(2026, 05, 25),
-                    LocalName = "Memorial Day",
-                    EnglishName = "Memorial Day",
+                    Date = new DateOnly(2026, 05, 25),
+                    LocalName = "Memorial Day", EnglishName = "Memorial Day",
+                    TypesJson = "[\"Public\"]",
                     DayOfWeek = (int)new DateTime(2026, 05, 25).DayOfWeek,
                     IsWeekend = false,
-                    Year = 2026,
+                    IsPublicHoliday = true,
                     CreatedAt = DateTime.UtcNow
                 },
                 new Holiday
                 {
                     CountryCode = "US",
-                    Date = new DateTime(2026, 06, 19),
-                    LocalName = "Juneteenth",
-                    EnglishName = "Juneteenth",
+                    Date = new DateOnly(2026, 06, 19),
+                    LocalName = "Juneteenth", EnglishName = "Juneteenth",
+                    TypesJson = "[\"Public\"]",
                     DayOfWeek = (int)new DateTime(2026, 06, 19).DayOfWeek,
                     IsWeekend = false,
-                    Year = 2026,
+                    IsPublicHoliday = true,
                     CreatedAt = DateTime.UtcNow
                 },
                 new Holiday
                 {
                     CountryCode = "US",
-                    Date = new DateTime(2026, 07, 04),
-                    LocalName = "Independence Day",
-                    EnglishName = "Independence Day",
+                    Date = new DateOnly(2026, 07, 04),
+                    LocalName = "Independence Day", EnglishName = "Independence Day",
+                    TypesJson = "[\"Public\"]",
                     DayOfWeek = (int)new DateTime(2026, 07, 04).DayOfWeek,
                     IsWeekend = true,
-                    Year = 2026,
+                    IsPublicHoliday = true,
+                    CreatedAt = DateTime.UtcNow
+                },
+                new Holiday
+                {
+                    CountryCode = "US",
+                    Date = new DateOnly(2026, 02, 02),
+                    LocalName = "Bank Processing Day", EnglishName = "Bank Processing Day",
+                    TypesJson = "[\"Bank\"]",
+                    DayOfWeek = (int)new DateTime(2026, 02, 02).DayOfWeek,
+                    IsWeekend = false,
+                    IsPublicHoliday = false,
                     CreatedAt = DateTime.UtcNow
                 },
                 new Holiday
                 {
                     CountryCode = "GB",
-                    Date = new DateTime(2026, 01, 01),
-                    LocalName = "Gamma Day",
-                    EnglishName = "New Year",
+                    Date = new DateOnly(2026, 01, 01),
+                    LocalName = "Gamma Day", EnglishName = "Gamma Day",
+                    TypesJson = "[\"Public\"]",
                     DayOfWeek = (int)new DateTime(2026, 01, 01).DayOfWeek,
                     IsWeekend = false,
-                    Year = 2026,
+                    IsPublicHoliday = true,
                     CreatedAt = DateTime.UtcNow
                 },
                 new Holiday
                 {
                     CountryCode = "GB",
-                    Date = new DateTime(2026, 01, 01),
-                    LocalName = "Beta Day",
-                    EnglishName = "New Year",
+                    Date = new DateOnly(2026, 01, 01),
+                    LocalName = "Beta Day", EnglishName = "Beta Day",
+                    TypesJson = "[\"Public\"]",
                     DayOfWeek = (int)new DateTime(2026, 01, 01).DayOfWeek,
                     IsWeekend = false,
-                    Year = 2026,
+                    IsPublicHoliday = true,
                     CreatedAt = DateTime.UtcNow
                 },
                 new Holiday
                 {
                     CountryCode = "GB",
-                    Date = new DateTime(2026, 04, 10),
-                    LocalName = "Good Friday",
-                    EnglishName = "Good Friday",
+                    Date = new DateOnly(2026, 04, 10),
+                    LocalName = "Good Friday", EnglishName = "Good Friday",
+                    TypesJson = "[\"Public\"]",
                     DayOfWeek = (int)new DateTime(2026, 04, 10).DayOfWeek,
                     IsWeekend = false,
-                    Year = 2026,
+                    IsPublicHoliday = true,
                     CreatedAt = DateTime.UtcNow
                 },
                 new Holiday
                 {
                     CountryCode = "GB",
-                    Date = new DateTime(2026, 12, 26),
-                    LocalName = "Boxing Day",
-                    EnglishName = "Boxing Day",
+                    Date = new DateOnly(2026, 12, 26),
+                    LocalName = "Boxing Day", EnglishName = "Boxing Day",
+                    TypesJson = "[\"Public\"]",
                     DayOfWeek = (int)new DateTime(2026, 12, 26).DayOfWeek,
                     IsWeekend = true,
-                    Year = 2026,
+                    IsPublicHoliday = true,
                     CreatedAt = DateTime.UtcNow
                 },
                 new Holiday
                 {
                     CountryCode = "DE",
-                    Date = new DateTime(2026, 01, 01),
-                    LocalName = "Neujahr",
-                    EnglishName = "New Year",
+                    Date = new DateOnly(2026, 01, 01),
+                    LocalName = "Neujahr", EnglishName = "Neujahr",
+                    TypesJson = "[\"Public\"]",
                     DayOfWeek = (int)new DateTime(2026, 01, 01).DayOfWeek,
                     IsWeekend = false,
-                    Year = 2026,
+                    IsPublicHoliday = true,
                     CreatedAt = DateTime.UtcNow
                 });
 
@@ -147,3 +163,4 @@ public class HolidaysApiWebApplicationFactory : WebApplicationFactory<Program>
         });
     }
 }
+

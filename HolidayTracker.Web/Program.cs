@@ -5,12 +5,10 @@ using HolidayTracker.Infrastructure.Data;
 using HolidayTracker.Infrastructure.Services;
 using HolidayTracker.Infrastructure.Jobs;
 using HolidayTracker.Infrastructure.Clients;
+using HolidayTracker.Infrastructure.Resilience;
 using HolidayTracker.Core.Interfaces;
 using HolidayTracker.Core.Options;
 using HolidayTracker.Web.Middleware;
-using Polly;
-using Polly.CircuitBreaker;
-using Polly.Retry;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -64,22 +62,9 @@ builder.Services.Configure<IngestionOptions>(
 // ============================================
 // Polly Resilience Policies
 // ============================================
-var retryPolicy = Policy
-    .Handle<HttpRequestException>()
-    .Or<TimeoutException>()
-    .OrResult<HttpResponseMessage>(r => !r.IsSuccessStatusCode)
-    .WaitAndRetryAsync<HttpResponseMessage>(
-        retryCount: 3,
-        sleepDurationProvider: attempt => TimeSpan.FromSeconds(Math.Pow(2, attempt)));
-
-var circuitBreakerPolicy = Policy
-    .Handle<HttpRequestException>()
-    .OrResult<HttpResponseMessage>(r => !r.IsSuccessStatusCode)
-    .CircuitBreakerAsync<HttpResponseMessage>(
-        handledEventsAllowedBeforeBreaking: 3,
-        durationOfBreak: TimeSpan.FromSeconds(30));
-
-var timeoutPolicy = Policy.TimeoutAsync<HttpResponseMessage>(TimeSpan.FromSeconds(10));
+var retryPolicy = NagerDateResiliencePolicies.CreateRetryPolicy();
+var circuitBreakerPolicy = NagerDateResiliencePolicies.CreateCircuitBreakerPolicy();
+var timeoutPolicy = NagerDateResiliencePolicies.CreateTimeoutPolicy();
 
 // HttpClient with Polly - combine policies
 builder.Services.AddHttpClient<INagerDateApiClient, NagerDateApiClient>()
@@ -138,8 +123,11 @@ if (app.Environment.IsDevelopment())
 }
 else
 {
-    app.UseExceptionHandler("/Error");
-    app.UseHsts();
+    if (!isTesting)
+    {
+        app.UseExceptionHandler("/Error");
+        app.UseHsts();
+    }
 }
 
 if (!isTesting)

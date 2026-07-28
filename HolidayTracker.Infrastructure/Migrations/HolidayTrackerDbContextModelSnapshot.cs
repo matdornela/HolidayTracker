@@ -38,8 +38,8 @@ namespace HolidayTracker.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
-                    b.Property<DateTime>("Date")
-                        .HasColumnType("datetime2");
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
 
                     b.Property<int>("DayOfWeek")
                         .HasColumnType("int");
@@ -49,6 +49,9 @@ namespace HolidayTracker.Infrastructure.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("nvarchar(255)");
 
+                    b.Property<bool>("IsPublicHoliday")
+                        .HasColumnType("bit");
+
                     b.Property<bool>("IsWeekend")
                         .HasColumnType("bit");
 
@@ -57,24 +60,32 @@ namespace HolidayTracker.Infrastructure.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("nvarchar(255)");
 
-                    b.Property<int>("Year")
-                        .HasColumnType("int");
+                    b.Property<string>("TypesJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
 
                     SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Id"), false);
 
-                    b.HasIndex("Year")
-                        .HasDatabaseName("IX_Holiday_Year");
-
                     b.HasIndex("CountryCode", "Date")
                         .HasDatabaseName("IX_Holiday_CountryCode_Date_Clustered");
 
                     SqlServerIndexBuilderExtensions.IsClustered(b.HasIndex("CountryCode", "Date"));
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("CountryCode", "Date"), new[] { "LocalName", "IsPublicHoliday", "IsWeekend" });
+
+                    b.HasIndex("Date", "CountryCode")
+                        .HasDatabaseName("IX_Holiday_Date_CountryCode");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("Date", "CountryCode"), new[] { "LocalName" });
 
                     b.HasIndex("CountryCode", "Date", "LocalName")
                         .IsUnique()
                         .HasDatabaseName("UX_Holiday_CountryCode_Date_LocalName");
+
+                    b.HasIndex("CountryCode", "IsPublicHoliday", "IsWeekend", "Date")
+                        .HasDatabaseName("IX_Holiday_PublicWeekday_Country_Flags_Date")
+                        .HasFilter("[IsPublicHoliday] = 1 AND [IsWeekend] = 0");
 
                     b.ToTable("Holidays");
                 });

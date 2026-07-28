@@ -70,7 +70,7 @@ namespace HolidayTracker.Infrastructure.Migrations
                     b.HasIndex("CountryCode")
                         .HasDatabaseName("IX_Holiday_CountryCode");
 
-                    b.HasIndex("Year")
+                    b.HasIndex("")
                         .HasDatabaseName("IX_Holiday_Year");
 
                     b.HasIndex("CountryCode", "Date")

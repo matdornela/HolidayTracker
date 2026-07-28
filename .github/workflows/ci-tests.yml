@@ -1,0 +1,51 @@
+name: CI Tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Unit and Integration Tests
+    runs-on: ubuntu-latest
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: Your_strong_Passw0rd!
+          MSSQL_PID: Express
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "bash -c '</dev/tcp/127.0.0.1/1433'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore HolidayTracker.slnx
+
+      - name: Build
+        run: dotnet build HolidayTracker.slnx --configuration Release --no-restore
+
+      - name: Run tests (unit + integration, excluding external and e2e)
+        env:
+          HOLIDAYTRACKER_SQLSERVER_TEST_CONNECTION: Server=127.0.0.1,1433;Database=HolidayTrackerTestDb;User Id=sa;Password=Your_strong_Passw0rd!;TrustServerCertificate=True;
+        run: >
+          dotnet test HolidayTracker.Tests/HolidayTracker.Tests.csproj
+          --configuration Release
+          --no-build
+          --filter "Category!=External&Category!=E2E"

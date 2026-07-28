@@ -60,7 +60,7 @@ public class ExceptionHandlingMiddleware
         {
             context.Response.StatusCode = HttpStatusCode.ServiceUnavailable.GetHashCode();
             response.StatusCode = context.Response.StatusCode;
-            response.Message = "External service unavailable";
+            response.Message = "Service temporarily unavailable. Please try again later.";
         }
 
         var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };

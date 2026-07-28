@@ -33,11 +33,18 @@ HolidayTracker.slnx
 │
 └── HolidayTracker.Tests/             # Unit and API tests
     ├── HolidayQueryServiceTests.cs
-    ├── HolidayQueryServiceSqliteIntegrationTests.cs
+  ├── HolidayQueryServiceSqlServerIntegrationTests.cs
     ├── HolidayIngestionServiceTests.cs
+  ├── HolidayJobsResilienceTests.cs
     ├── NagerDateApiClientTests.cs
+  ├── NagerDateResiliencePoliciesTests.cs
+  ├── NagerDatePolicyPipelineIntegrationTests.cs
+  ├── ApiGracefulDegradationTests.cs
+  ├── DashboardResilienceTests.cs
+  ├── ExternalSmokeTests.cs
     ├── ExceptionHandlingMiddlewareTests.cs
-    ├── HolidaysApiTests.cs
+  ├── HolidaysApiTests.cs
+  └── HolidayTypeExtensionsTests.cs
 ```
 
 ### Design Principles
@@ -101,8 +108,10 @@ dotnet ef database update --project ../HolidayTracker.Infrastructure
 ```
 
 This creates and updates the `Holidays` and `HolidayIngestionCheckpoints` tables, with:
-- Clustered composite index on `(CountryCode, Date)` for optimized range queries
-- Non-clustered index on `Year`
+- Clustered composite index on `(CountryCode, Date)` with include columns for read-heavy projections
+- Filtered index for weekday leaderboard scans: `IsPublicHoliday = 1 AND IsWeekend = 0`
+- Date + Country composite index for shared-holiday lookups
+- Public-holiday persisted flag (`IsPublicHoliday`) backfilled from existing `TypesJson` values
 - Pre-calculated `DayOfWeek` (0-6) and `IsWeekend` boolean columns
 - Ingestion checkpoint rows for resumable country/year backfill progress
 
@@ -175,15 +184,15 @@ curl https://localhost:5001/api/holidays/last-3/US
 [
   {
     "countryCode": "GB",
-    "count": 8
-  },
-  {
-    "countryCode": "US",
-    "count": 6
+    "numberOfNonWeekendPublicHolidays": 8
   },
   {
     "countryCode": "DE",
-    "count": 7
+    "numberOfNonWeekendPublicHolidays": 7
+  },
+  {
+    "countryCode": "US",
+    "numberOfNonWeekendPublicHolidays": 6
   }
 ]
 ```
@@ -290,7 +299,7 @@ The ingestion job:
 
 ### 1. Database Indexing
 
-**Clustered Index** on `(CountryCode, Date)`:
+**Clustered Index** on `(CountryCode, Date)` with included columns:
 ```sql
 CREATE CLUSTERED INDEX IX_Holiday_CountryCode_Date_Clustered 
 ON Holidays(CountryCode, Date)
@@ -302,8 +311,9 @@ This optimizes:
 - Shared holidays intersection queries
 
 **Additional Indexes**:
-- `IX_Holiday_Year` - Quick year-based filtering
-- `IX_Holiday_CountryCode` - Country-specific queries
+- `IX_Holiday_Date_CountryCode` - shared-date joins and year window access
+- `IX_Holiday_PublicWeekday_Country_Flags_Date` (filtered) - weekday leaderboard path
+- `UX_Holiday_CountryCode_Date_LocalName` - duplicate prevention/idempotency safety
 
 ### 2. Memory Caching (Cache-Aside Pattern)
 
@@ -314,11 +324,16 @@ All read operations use `IMemoryCache` with **24-hour expiration**:
 
 Cache is automatically invalidated when new data is ingested.
 
+The query service also includes:
+- Canonical cache-key normalization (trim/uppercase/dedup/sort country codes)
+- Per-key anti-stampede lock (`SemaphoreSlim`) to prevent duplicate concurrent recomputation
+
 ### 3. Query Optimization
 
 - `AsNoTracking()` on all read queries to avoid entity tracking overhead
-- Composite queries avoid N+1 problems
-- LINQ-to-SQL for efficient database execution
+- Weekday leaderboard performs DB-side filtering, distinct, grouping, and ordering
+- Compiled queries for hottest stable-shape endpoints (`last-3` and `shared`)
+- Deterministic representative-name projection for shared-holiday duplicate names
 
 
 ## 🧪 Testing
@@ -326,15 +341,34 @@ Cache is automatically invalidated when new data is ingested.
 ### Running Tests
 
 ```bash
-# Run all tests
-dotnet test
+# Run default CI-safe suite (excludes live/external tests)
+dotnet test --filter "Category!=External"
 
 # Run specific test class
 dotnet test --filter "ClassName=HolidayQueryServiceTests"
 
-# Run with code coverage
-dotnet test /p:CollectCoverage=true
+# Run only unit tests
+dotnet test --filter "Category=Unit"
+
+# Run only integration tests
+dotnet test --filter "Category=Integration"
+
+# Run external smoke tests (manual/nightly only)
+dotnet test --filter "Category=External"
+
+# Optional: run with code coverage when needed
+dotnet test --filter "Category!=External" --collect:"XPlat Code Coverage"
 ```
+
+### Test Category Policy
+
+- `Unit`: pure logic and middleware/client behavior with stubs/mocks only.
+- `Integration`: database/web-host integration tests using in-memory or local test providers.
+- `External`: live third-party calls; keep these out of PR and deployment-gating pipelines.
+
+External smoke tests should issue minimal, representative requests to third-party APIs (for example Nager.Date `PublicHolidays`) to verify endpoint reachability and core JSON contract shape (`date`, `localName`, `name`, optional `types`). Run them manually or on nightly schedules to catch upstream outages or contract drifts before production.
+The Playwright dashboard smoke test requires `PLAYWRIGHT_BASE_URL` when included.
+Use `Category!=External` for any release-gating pipeline to avoid flaky failures from rate limits or upstream outages.
 
 ## ⚠️ Known Behavior
 
@@ -367,39 +401,26 @@ dotnet test /p:CollectCoverage=true
 
 ### Test Coverage
 
-- **HolidayQueryServiceTests.cs** (7 tests)
-  - Last 3 holidays retrieval
-  - Shared holidays logic
-  - Cache behavior
-  - Cache invalidation behavior
+Coverage now spans unit, integration, and external/provider checks across:
 
-- **HolidayIngestionServiceTests.cs** (10 tests)
-  - Data persistence
-  - Idempotency (skip if exists)
-  - Rolling window ingestion
-  - Backfill slice bounds enforcement
-  - Backfill disabled behavior
-  - Duplicate payload deduplication
-  - Multi-country handling
+- Query behavior and cache/invalidation semantics (`HolidayQueryServiceTests`)
+- SQL Server provider integration validation (`HolidayQueryServiceSqlServerIntegrationTests`)
+- Ingestion idempotency/backfill and failure-path behavior (`HolidayIngestionServiceTests`)
+- Hangfire job retry/rethrow resilience (`HolidayJobsResilienceTests`)
+- API contract and validation tests (`HolidaysApiTests`)
+- Graceful degradation contract parity across all three endpoints (`ApiGracefulDegradationTests`)
+- Dashboard fallback behavior under API failures (`DashboardResilienceTests`)
+- Nager API client parsing and resilience mappings (`NagerDateApiClientTests`)
+- Resilience policy unit and policy-pipeline integration tests (`NagerDateResiliencePoliciesTests`, `NagerDatePolicyPipelineIntegrationTests`)
+- Shared extension rule coverage (`HolidayTypeExtensionsTests`)
 
-- **HolidaysApiTests.cs** (6 tests)
-  - End-to-end API behavior and payload assertions
-  - Invalid input handling for all endpoints
+Run current CI suite with:
 
-- **NagerDateApiClientTests.cs** (5 tests)
-  - 204/empty-body handling
-  - 503 and timeout-style exception paths
-  - Malformed JSON behavior
+```bash
+dotnet test --filter "Category!=External&Category!=E2E"
+```
 
-- **ExceptionHandlingMiddlewareTests.cs** (4 scenarios)
-  - Exception-to-status mapping (`400`, `404`, `503`, `500`)
-  - Error response JSON contract validation
-
-- **HolidayQueryServiceSqliteIntegrationTests.cs** (2 tests)
-  - Relational-provider semantics for shared-date dedup
-  - Weekday counting dedup by date
-
-- **Total**: 34 automated tests
+Set `HOLIDAYTRACKER_SQLSERVER_TEST_CONNECTION` when running integration tests that target SQL Server.
 
 ### Running Specific Tests
 
@@ -422,6 +443,7 @@ The `HttpClient` for Nager.Date API includes:
 1. **Retry Policy**: 3 attempts with exponential backoff (2^n seconds)
 2. **Circuit Breaker**: Opens after 3 consecutive failures, waits 30 seconds
 3. **Timeout Policy**: 10-second timeout per request
+4. **Retry-After aware 429 handling**: uses server-provided delay when available
 
 Configuration in `Program.cs`:
 ```csharp
@@ -438,6 +460,10 @@ All exceptions are caught by the `ExceptionHandlingMiddleware` and return approp
 - `KeyNotFoundException` → `404 Not Found`
 - `HttpRequestException` → `503 Service Unavailable`
 - All others → `500 Internal Server Error`
+
+Notes:
+- Rate-limit (`429`) and timeout downstream failures are normalized to the same graceful `503` contract.
+- Degradation behavior is validated for `last-3`, `weekday-count`, and `shared` endpoints.
 
 Response format:
 ```json
@@ -547,6 +573,7 @@ Logged properties for analysis include:
 The Nager.Date API has rate limits. The built-in Polly circuit breaker handles rate-limit responses:
 
 - If API returns 429, requests are retried with backoff
+- If a `Retry-After` header is present on 429, retry delay honors that server-provided wait window
 - After 3 failures, circuit breaker opens for 30 seconds
 - Idempotent ingestion ensures data isn't lost
 
@@ -568,12 +595,12 @@ The Nager.Date API has rate limits. The built-in Polly circuit breaker handles r
 ✅ **REST API**: Three comprehensive endpoints for holiday queries  
 ✅ **Razor Pages UI**: Beautiful Tailwind CSS dashboard  
 ✅ **Background Jobs**: Automated monthly data ingestion via Hangfire  
-✅ **Performance**: Composite clustering index, memory caching, pre-calculated fields  
+✅ **Performance**: DB-side aggregation/filtering, compiled queries, covered/filtered indexes, anti-stampede caching  
 ✅ **Resilience**: Polly retry policies, circuit breakers, global exception handling  
-✅ **Testing**: 34 comprehensive unit and integration tests  
+✅ **Testing**: Expanded unit/integration/external suites with provider-specific and graceful-degradation parity coverage  
 ✅ **Documentation**: Complete API docs (Swagger) and this README  
 
 ---
 
-**Last Updated**: June 28, 2026  
+**Last Updated**: July 28, 2026  
 **Developed By**: Mateus Mascarenhas

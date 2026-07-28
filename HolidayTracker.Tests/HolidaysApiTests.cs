@@ -5,6 +5,7 @@ using Xunit;
 
 namespace HolidayTracker.Tests;
 
+[Trait("Category", TestCategories.Integration)]
 public class HolidaysApiTests : IClassFixture<HolidaysApiWebApplicationFactory>
 {
     private readonly HttpClient _client;
@@ -24,11 +25,24 @@ public class HolidaysApiTests : IClassFixture<HolidaysApiWebApplicationFactory>
         var payload = await response.Content.ReadFromJsonAsync<List<LastCelebratedHolidayDto>>();
         Assert.NotNull(payload);
         Assert.Equal(3, payload.Count);
-        Assert.Equal(new DateTime(2026, 06, 19), payload[0].Date);
-        Assert.Equal("Juneteenth", payload[0].Name);
-        Assert.Equal(new DateTime(2026, 05, 25), payload[1].Date);
-        Assert.Equal(new DateTime(2026, 01, 01), payload[2].Date);
-        Assert.Equal("Alpha New Year", payload[2].Name);
+
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var seededUsHolidays = new List<LastCelebratedHolidayDto>
+        {
+            new() { Date = new DateOnly(2026, 01, 01), Name = "Alpha New Year" },
+            new() { Date = new DateOnly(2026, 05, 25), Name = "Memorial Day" },
+            new() { Date = new DateOnly(2026, 06, 19), Name = "Juneteenth" },
+            new() { Date = new DateOnly(2026, 07, 04), Name = "Independence Day" }
+        };
+
+        var expected = seededUsHolidays
+            .Where(h => h.Date <= today)
+            .OrderByDescending(h => h.Date)
+            .Take(3)
+            .ToList();
+
+        Assert.Equal(expected.Select(x => x.Date), payload.Select(x => x.Date));
+        Assert.Equal(expected.Select(x => x.Name), payload.Select(x => x.Name));
     }
 
     [Fact]
@@ -75,7 +89,7 @@ public class HolidaysApiTests : IClassFixture<HolidaysApiWebApplicationFactory>
         var payload = await response.Content.ReadFromJsonAsync<List<SharedHolidayDto>>();
         Assert.NotNull(payload);
         Assert.Single(payload);
-        Assert.Equal(new DateTime(2026, 01, 01), payload[0].Date);
+        Assert.Equal(new DateOnly(2026, 01, 01), payload[0].Date);
         Assert.Equal("Alpha New Year", payload[0].FirstLocalNameCountry);
         Assert.Equal("Beta Day", payload[0].SecondLocalNameCountry);
     }
@@ -88,3 +102,6 @@ public class HolidaysApiTests : IClassFixture<HolidaysApiWebApplicationFactory>
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 }
+
+
+

@@ -6,7 +6,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Net;
 using System.Diagnostics;
+using System.Text.Json;
 using HolidayTracker.Core.Constants;
+using HolidayTracker.Core.Extensions;
 using HolidayTracker.Core.Interfaces;
 using HolidayTracker.Core.Entities;
 using HolidayTracker.Core.Options;
@@ -42,7 +44,7 @@ public class HolidayIngestionService : IHolidayIngestionService
         var endYear = currentYear + _ingestionOptions.RollingYearsFuture;
         var years = Enumerable.Range(startYear, endYear - startYear + 1).ToList();
 
-        _logger.LogInformation("Starting ingestion for {CountryCount} countries across {YearCount} years", 
+        _logger.LogInformation("Starting ingestion for {CountryCount} countries across {YearCount} years",
             codeList.Count, years.Count);
 
         await IngestHolidaysForYearsAsync(codeList, years, cancellationToken);
@@ -64,35 +66,76 @@ public class HolidayIngestionService : IHolidayIngestionService
             {
                 try
                 {
+                    var startOfYear = new DateOnly(year, 1, 1);
+                    var startOfNextYear = startOfYear.AddYears(1);
+
                     // Fetch from Nager.Date API
                     var holidays = await _apiClient.GetHolidaysAsync(countryCode, year, cancellationToken);
 
                     if (!holidays.Any())
                     {
-                        _logger.LogWarning("No holidays returned from API for {CountryCode} {Year}", 
+                        _logger.LogWarning("No holidays returned from API for {CountryCode} {Year}",
                             countryCode, year);
                         continue;
                     }
 
                     // Transform and persist
                     var entities = holidays
-                        .Select(h => new Holiday
+                        .GroupBy(h => new
                         {
                             CountryCode = countryCode,
                             Date = h.date,
-                            LocalName = h.localName.Trim(),
-                            EnglishName = h.name,
-                            DayOfWeek = (int)h.date.DayOfWeek,
-                            IsWeekend = h.date.DayOfWeek == DayOfWeek.Saturday || h.date.DayOfWeek == DayOfWeek.Sunday,
-                            Year = year,
-                            CreatedAt = DateTime.UtcNow
+                            LocalName = h.localName.Trim()
                         })
-                        .DistinctBy(e => new { e.CountryCode, e.Date, e.LocalName })
+                        .Select(group =>
+                        {
+                            var first = group.First();
+                            var mergedHolidayTypes = group
+                                .SelectMany(h => h.types ?? Enumerable.Empty<string>())
+                                .Where(t => !string.IsNullOrWhiteSpace(t))
+                                .Distinct(StringComparer.OrdinalIgnoreCase)
+                                .ToList();
+
+                            if (mergedHolidayTypes.Count == 0)
+                            {
+                                _logger.LogWarning(
+                                    "Skipping holiday with no types for {CountryCode} {Year} {Date} {LocalName}",
+                                    countryCode,
+                                    year,
+                                    first.date,
+                                    first.localName);
+                                return null;
+                            }
+
+                            return new Holiday
+                            {
+                                CountryCode = countryCode,
+                                Date = first.date,
+                                LocalName = first.localName.Trim(),
+                                EnglishName = first.name.Trim(),
+                                DayOfWeek = (int)first.date.DayOfWeek,
+                                IsWeekend = first.date.DayOfWeek == DayOfWeek.Saturday || first.date.DayOfWeek == DayOfWeek.Sunday,
+                                IsPublicHoliday = mergedHolidayTypes.ContainsPublicHolidayType(),
+                                TypesJson = JsonSerializer.Serialize(mergedHolidayTypes),
+                                CreatedAt = DateTime.UtcNow
+                            };
+                        })
+                        .Where(h => h is not null)
+                        .Select(h => h!)
                         .ToList();
+
+                    if (!entities.Any())
+                    {
+                        _logger.LogWarning("No holidays with valid types returned from API for {CountryCode} {Year}",
+                            countryCode, year);
+                        continue;
+                    }
 
                     // Pre-check for duplicates to avoid constraint violations
                     var existingKeys = await _context.Holidays
-                        .Where(h => h.CountryCode == countryCode && h.Year == year)
+                        .Where(h => h.CountryCode == countryCode
+                            && h.Date >= startOfYear
+                            && h.Date < startOfNextYear)
                         .Select(h => new { h.CountryCode, h.Date, LocalName = h.LocalName.Trim() })
                         .ToListAsync(cancellationToken);
 
@@ -133,7 +176,7 @@ public class HolidayIngestionService : IHolidayIngestionService
                     // Invalidate cache for this country
                     _queryService.InvalidateCache(countryCode);
 
-                    _logger.LogInformation("Ingested {Count} holidays for {CountryCode} {Year}", 
+                    _logger.LogInformation("Ingested {Count} holidays for {CountryCode} {Year}",
                         entitiesToInsert.Count, countryCode, year);
 
                     if (_ingestionOptions.DelayBetweenCallsMs > 0)
@@ -153,7 +196,7 @@ public class HolidayIngestionService : IHolidayIngestionService
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error ingesting holidays for {CountryCode} {Year}", 
+                    _logger.LogError(ex, "Error ingesting holidays for {CountryCode} {Year}",
                         countryCode, year);
                     throw;
                 }
@@ -255,22 +298,22 @@ public class HolidayIngestionService : IHolidayIngestionService
         }
     }
 
-private static bool IsUniqueConstraintViolation(DbUpdateException exception)
-{
-    // Race window exists between pre-check query and SaveChanges.
-    // Another process may insert a duplicate between lines 93-104 and line 117.
-    // Rely solely on SQL Server error codes (2601 = unique key, 2627 = primary key).
-    Exception? current = exception;
-    while (current is not null)
+    private static bool IsUniqueConstraintViolation(DbUpdateException exception)
     {
-        if (current is SqlException sqlException && (sqlException.Number == 2601 || sqlException.Number == 2627))
+        // Race window exists between pre-check query and SaveChanges.
+        // Another process may insert a duplicate between lines 93-104 and line 117.
+        // Rely solely on SQL Server error codes (2601 = unique key, 2627 = primary key).
+        Exception? current = exception;
+        while (current is not null)
         {
-            return true;
+            if (current is SqlException sqlException && (sqlException.Number == 2601 || sqlException.Number == 2627))
+            {
+                return true;
+            }
+
+            current = current.InnerException;
         }
 
-        current = current.InnerException;
+        return false;
     }
-
-    return false;
-}
 }
